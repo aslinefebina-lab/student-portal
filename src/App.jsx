@@ -1,4 +1,6 @@
 
+
+
 import { useState, useEffect } from "react";
 import {
   GraduationCap,
@@ -18,17 +20,75 @@ import "./App.css";
 
 const API = "http://localhost/student-api/";
 
+async function readResponse(response) {
+  const rawText = await response.text();
+
+  // Remove a possible UTF-8 BOM.
+  const cleanedText = rawText.replace(/^\uFEFF/, "").trim();
+
+  // Find the JSON array or object if PHP accidentally outputs
+  // a warning or whitespace before the actual response.
+  const arrayStart = cleanedText.indexOf("[");
+  const objectStart = cleanedText.indexOf("{");
+
+  let start = -1;
+  let end = -1;
+
+  if (arrayStart !== -1 && (objectStart === -1 || arrayStart < objectStart)) {
+    start = arrayStart;
+    end = cleanedText.lastIndexOf("]");
+  } else if (objectStart !== -1) {
+    start = objectStart;
+    end = cleanedText.lastIndexOf("}");
+  }
+
+  if (start === -1 || end === -1 || end < start) {
+    throw new Error(
+      "PHP did not return valid JSON. Check the PHP API response."
+    );
+  }
+
+  const jsonText = cleanedText.substring(start, end + 1);
+
+  try {
+    return JSON.parse(jsonText);
+  } catch {
+    throw new Error("The PHP response contains invalid JSON.");
+  }
+}
+
 function App() {
   const [students, setStudents] = useState([]);
   const [editingStudent, setEditingStudent] = useState(null);
+  const [loading, setLoading] = useState(true);
 
   const fetchStudents = async () => {
     try {
-      const response = await fetch(API + "read.php");
-      const data = await response.json();
-      setStudents(Array.isArray(data) ? data : []);
+      const response = await fetch(API + "read.php", {
+        method: "GET",
+        cache: "no-store",
+        headers: {
+          Accept: "application/json"
+        }
+      });
+
+      const data = await readResponse(response);
+
+      if (!response.ok) {
+        throw new Error(data.message || "Unable to load students.");
+      }
+
+      if (!Array.isArray(data)) {
+        throw new Error("Student records are not in the expected format.");
+      }
+
+      setStudents(data);
     } catch (error) {
-      alert("Unable to connect to the server.");
+      console.error("Student loading error:", error);
+      setStudents([]);
+      alert("Unable to load students: " + error.message);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -38,6 +98,7 @@ function App() {
 
   const handleSubmit = async (form) => {
     const endpoint = editingStudent ? "update.php" : "create.php";
+
     const payload = editingStudent
       ? { ...form, id: editingStudent.id }
       : form;
@@ -45,22 +106,27 @@ function App() {
     try {
       const response = await fetch(API + endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json"
+        },
         body: JSON.stringify(payload)
       });
 
-      const result = await response.json();
+      const result = await readResponse(response);
 
       if (!response.ok) {
-        alert(result.message || "Operation failed");
+        alert(result.message || "Operation failed.");
         return;
       }
 
-      alert(result.message);
+      alert(result.message || "Student saved successfully.");
+
       setEditingStudent(null);
-      fetchStudents();
+      await fetchStudents();
     } catch (error) {
-      alert("Server connection failed.");
+      console.error("Student submission error:", error);
+      alert("Unable to save student: " + error.message);
     }
   };
 
@@ -72,21 +138,26 @@ function App() {
     try {
       const response = await fetch(API + "delete.php", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json"
+        },
         body: JSON.stringify({ id })
       });
 
-      const result = await response.json();
+      const result = await readResponse(response);
 
       if (!response.ok) {
-        alert(result.message || "Delete failed");
+        alert(result.message || "Delete failed.");
         return;
       }
 
-      alert(result.message);
-      fetchStudents();
+      alert(result.message || "Student deleted successfully.");
+
+      await fetchStudents();
     } catch (error) {
-      alert("Unable to delete student.");
+      console.error("Student deletion error:", error);
+      alert("Unable to delete student: " + error.message);
     }
   };
 
@@ -97,6 +168,7 @@ function App() {
           <div className="brand-icon">
             <GraduationCap size={27} />
           </div>
+
           <div>
             <h2>EduManage</h2>
             <span>STUDENT PORTAL</span>
@@ -110,10 +182,12 @@ function App() {
             <LayoutDashboard size={19} />
             Dashboard
           </a>
+
           <a href="#registration" className="nav-link">
             <UserPlus size={19} />
             Registration
           </a>
+
           <a href="#students" className="nav-link">
             <Users size={19} />
             Students
@@ -124,12 +198,14 @@ function App() {
           <div className="sidebar-help-icon">
             <BookOpen size={22} />
           </div>
+
           <h3>Student Management</h3>
           <p>Manage student information in one simple place.</p>
         </div>
 
         <div className="sidebar-profile">
           <div className="profile-avatar">A</div>
+
           <div>
             <strong>Administrator</strong>
             <span>Portal Manager</span>
@@ -149,10 +225,15 @@ function App() {
               <Search size={17} />
               <span>Student Portal</span>
             </div>
-            <button className="notification-btn" aria-label="Notifications">
+
+            <button
+              className="notification-btn"
+              aria-label="Notifications"
+            >
               <Bell size={19} />
               <span></span>
             </button>
+
             <div className="topbar-avatar">A</div>
           </div>
         </header>
@@ -161,15 +242,20 @@ function App() {
           <section className="welcome-banner">
             <div className="welcome-text">
               <span className="welcome-tag">
-                <Sparkles size={14} /> YOUR ACADEMIC WORKSPACE
+                <Sparkles size={14} />
+                YOUR ACADEMIC WORKSPACE
               </span>
+
               <h1>Welcome back, Administrator!</h1>
+
               <p>
                 Here's what's happening with your student management portal.
                 Keep everything organized in one place.
               </p>
+
               <a href="#registration" className="welcome-button">
-                Register a Student <ArrowUpRight size={17} />
+                Register a Student
+                <ArrowUpRight size={17} />
               </a>
             </div>
 
@@ -177,6 +263,7 @@ function App() {
               <div className="illustration-circle">
                 <GraduationCap size={92} strokeWidth={1.3} />
               </div>
+
               <div className="floating-card">
                 <Users size={19} />
                 <div>
@@ -197,23 +284,32 @@ function App() {
 
           <section className="stats-grid">
             <div className="stat-card purple-stat">
-              <div className="stat-icon"><Users size={23} /></div>
+              <div className="stat-icon">
+                <Users size={23} />
+              </div>
+
               <span className="stat-label">Total Students</span>
-              <h3>{students.length}</h3>
+              <h3>{loading ? "..." : students.length}</h3>
               <span className="stat-note">Registered records</span>
             </div>
 
             <div className="stat-card blue-stat">
-              <div className="stat-icon"><BookOpen size={23} /></div>
+              <div className="stat-icon">
+                <BookOpen size={23} />
+              </div>
+
               <span className="stat-label">Available Courses</span>
               <h3>5</h3>
               <span className="stat-note">Course categories</span>
             </div>
 
             <div className="stat-card green-stat">
-              <div className="stat-icon"><UserPlus size={23} /></div>
+              <div className="stat-icon">
+                <UserPlus size={23} />
+              </div>
+
               <span className="stat-label">New Registration</span>
-              <h3>{students.length}</h3>
+              <h3>{loading ? "..." : students.length}</h3>
               <span className="stat-note">Total registrations</span>
             </div>
           </section>
